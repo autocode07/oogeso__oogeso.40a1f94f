@@ -229,16 +229,28 @@ class StorageHydrogen(StorageDevice):
     def compute_cost_for_depleted_storage(self, pyomo_model: pyo.Model, timesteps: List[int]):
         return self.compute_costForDepletedStorage_alt2(pyomo_model, timesteps)
 
-    def compute_costForDepletedStorage_alt1(self, pyomo_model: pyo.Model, timesteps: List[int]):
-        # cost if storage level at end of optimisation deviates from
-        # target profile (user input based on expectations)
-        # absolute value of deviation (filling too much also a cost)
-        # - avoids over-filling storage
-        dev = self.id
-        dev_data = self.dev_data
-        deviation = pyomo_model.varDeviceStorageDeviationFromTarget[dev]
-        stor_cost = dev_data.E_cost * deviation
-        return stor_cost
+    def compute_costForDepletedStorage_alt1(self, pyomo_model: pyo.Model,
+            timesteps: List[int]):
+            """TODO: Implement this function"""
+            dev_data = self.dev_data
+            storCost = 0
+        
+            # Get the depletion cost per unit of energy. If None, the cost is zero.
+            cost_rate = dev_data.E_cost
+            if cost_rate is None:
+                return 0.0
+
+            # Get the maximum energy capacity of the storage.
+            Emax = dev_data.E_max
+
+            # Iterate through all timesteps and sum the cost.
+            # The cost at each timestep is proportional to the amount of empty space
+            # in the storage (Emax - current_energy).
+            for t in timesteps:
+                varE = pyomo_model.varDeviceStorageEnergy[self.id, t]
+                storCost += cost_rate * (Emax - varE)
+            
+            return storCost
 
     def compute_costForDepletedStorage_alt2(self, pyomo_model: pyo.Model, timesteps: List[int]):
         # cost rate kr/s
