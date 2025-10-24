@@ -280,43 +280,50 @@ class Device(ABC):
                         sumValue += inflow * volumefactor
         return sumValue
 
-    def compute_el_reserve(self, pyomo_model: pyo.Model, t: int) -> Dict[str, float]:
-        """Compute available reserve power from this device
+    def compute_el_reserve(self, pyomo_model: pyo.Model, t: int) ->Dict[str, float
+            ]:
+            """Compute available reserve power from this device
 
-        device parameter "reserve_factor" specifies how large part of the
-        available capacity should count towards the reserve (1=all, 0=none)
-        """
-        rf = 1
-        load_reduction = 0
-        cap_avail = 0
-        p_generating = 0
-        if "el" in self.carrier_out:
-            # Generators and storage
-            max_value = self.get_max_flow(pyomo_model=pyomo_model, t=t)
-            if self.dev_data.reserve_factor is not None:
-                # safety margin - only count a part of the forecast power
-                # towards the reserve, relevant for wind power
-                # (equivalently, this may be seen as increaseing the
-                # reserve margin requirement)
+            device parameter "reserve_factor" specifies how large part of the
+            available capacity should count towards the reserve (1=all, 0=none)
+            """
+            # The function should return a dictionary with e.g., 'up' and 'down' reserve.
+            reserve_data = {"up": 0.0, "down": 0.0}
+
+            # Get the actual power output of the device at time t
+            p_actual = self.get_flow_var(pyomo_model, t)
+        
+            # If the device has no flow variable (e.g., it's not a power producer/consumer), it can't provide reserve
+            if p_actual is None:
+                return reserve_data
+
+            # Get the maximum possible power at time t, which accounts for the device being on or off
+            p_max_available = self.get_max_flow(pyomo_model, t)
+
+            # Determine the reserve factor from device data, defaulting to 1.0 if not specified
+            reserve_factor = 1.0
+            if hasattr(self.dev_data, "reserve_factor"):
                 reserve_factor = self.dev_data.reserve_factor
-                max_value = max_value * reserve_factor
-                if reserve_factor == 0:
-                    # no reserve contribution
-                    rf = 0
-            cap_avail = rf * max_value
-            p_generating = rf * pyomo_model.varDeviceFlow[self.id, "el", "out", t]
-        elif "el" in self.carrier_in:
-            # Loads (only consider if resere factor has been set)
-            if self.dev_data.reserve_factor is not None:
-                # load reduction possible
-                f_lr = self.dev_data.reserve_factor
-                load_reduction = f_lr * pyomo_model.varDeviceFlow[self.id, "el", "in", t]
-        reserve = {
-            "capacity_available": cap_avail,
-            "capacity_used": p_generating,
-            "loadreduction_available": load_reduction,
-        }
-        return reserve
+
+            # Calculate "up" reserve (ability to increase power)
+            # This is the spare capacity, scaled by the reserve_factor, and cannot be negative.
+            up_reserve = (p_max_available - p_actual) * reserve_factor
+            reserve_data["up"] = max(0.0, up_reserve)
+
+            # Calculate "down" reserve (ability to decrease power)
+            # This is the amount the device can reduce its output, relative to its minimum flow.
+            # We must also consider if the device is allowed to be off (if start_stop is defined)
+            # The minimum flow is 0 if the device can be turned off, otherwise it's flow_min
+            min_power_if_on = self.dev_data.flow_min if self.dev_data.flow_min is not None else 0
+        
+            # If the device can be stopped (start_stop is not None), its minimum power is 0.
+            # Otherwise, it cannot go below its flow_min.
+            min_power_allowed = 0 if self.dev_data.start_stop is not None else min_power_if_on
+        
+            down_reserve = (p_actual - min_power_allowed) * reserve_factor
+            reserve_data["down"] = max(0.0, down_reserve)
+        
+            return reserve_data
 
     def compute_startup_penalty(self, pyomo_model: pyo.Model, timesteps: List[int]) -> float:
         """start/stop penalty - generalised from gas turbine startup cost."""
